@@ -40,7 +40,6 @@ class MainActivity : Activity() {
                 Manifest.permission.ANSWER_PHONE_CALLS,
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.SEND_SMS,
-                Manifest.permission.RECEIVE_SMS
             )
             if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
             return list
