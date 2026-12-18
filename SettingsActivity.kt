@@ -77,7 +77,6 @@ class SettingsActivity : Activity() {
         field(Prefs.MSG_CLASS)
 
         section("More")
-        switch(Prefs.READ_SMS, "Read new SMS aloud when headphones are on")
         switch(Prefs.SUMMARY, "Show a call summary when I take headphones off")
 
         column.addView(View(this).apply { minimumHeight = pad })
