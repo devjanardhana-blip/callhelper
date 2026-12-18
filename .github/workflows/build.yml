@@ -1,0 +1,90 @@
+name: Build Call Helper app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the files
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Arrange the files into an Android project
+        run: |
+          P=/tmp/project
+          mkdir -p $P/app/src/main/java/com/callhelper
+          find "$GITHUB_WORKSPACE" -name '*.kt' -not -path '*/.git/*' -exec cp {} $P/app/src/main/java/com/callhelper/ \;
+          cp "$(find "$GITHUB_WORKSPACE" -name AndroidManifest.xml -not -path '*/.git/*' | head -n 1)" $P/app/src/main/
+          cd $P
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "CallHelper"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.callhelper"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.callhelper"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+          ls -R app/src
+
+      - name: Build the app
+        run: |
+          cd /tmp/project
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/CallHelper.apk"
+
+      - name: Put the app in Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-${{ github.run_number }}
+          name: Call Helper app (build ${{ github.run_number }})
+          body: Download CallHelper.apk below on your phone and install it.
+          files: CallHelper.apk
