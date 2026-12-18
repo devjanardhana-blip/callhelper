@@ -20,6 +20,12 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 
 /** The simple screen: give permissions, allow battery, start or stop. */
 class MainActivity : Activity() {
@@ -45,8 +51,31 @@ class MainActivity : Activity() {
             return list
         }
 
+    /** Without these 3 the app cannot work at all. The others are optional. */
+    private val requiredPermissions = listOf(
+        Manifest.permission.READ_PHONE_STATE,
+        Manifest.permission.ANSWER_PHONE_CALLS,
+        Manifest.permission.RECORD_AUDIO
+    )
+
     private fun missingPermissions() =
         neededPermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    private fun missingRequired() =
+        requiredPermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    /** Simple names, so you know what to switch on in phone Settings. */
+    private fun niceName(p: String) = when (p) {
+        Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS -> "Phone"
+        Manifest.permission.READ_CALL_LOG -> "Call logs (to know the number)"
+        Manifest.permission.READ_CONTACTS -> "Contacts (to say the name)"
+        Manifest.permission.RECORD_AUDIO -> "Microphone"
+        Manifest.permission.SEND_SMS -> "SMS (for auto-reply messages)"
+        else -> "Notifications"
+    }
+
+    private var testVoice: TextToSpeech? = null
+    private var testEar: SpeechRecognizer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +124,7 @@ class MainActivity : Activity() {
         })
         column.addView(button("2. Battery: let it always run") { openBatterySetting() })
         column.addView(button("3. Start Call Helper") { startHelper() })
+        column.addView(button("Test: can it talk and hear me?") { testVoiceAndMic() })
         column.addView(button("Settings") {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
@@ -114,7 +144,7 @@ class MainActivity : Activity() {
         // Opened from the "phone restarted" notification: switch Call Helper back on.
         if (intent?.getBooleanExtra(EXTRA_AUTO_START, false) == true) {
             intent.removeExtra(EXTRA_AUTO_START)
-            if (missingPermissions().isEmpty() && !CallHelperService.isRunning) {
+            if (missingRequired().isEmpty() && !CallHelperService.isRunning) {
                 startHelper()
                 toast("Call Helper is switched on again.")
             }
@@ -133,8 +163,8 @@ class MainActivity : Activity() {
     }
 
     private fun startHelper() {
-        if (missingPermissions().isNotEmpty()) {
-            toast("Please do step 1 first and allow everything.")
+        if (missingRequired().isNotEmpty()) {
+            toast("Please allow Phone and Microphone first (step 1).")
             return
         }
         startForegroundService(Intent(this, CallHelperService::class.java))
@@ -158,11 +188,18 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val missing = missingPermissions().size
+        val required = missingRequired()
+        val optional = missingPermissions().filter { it !in requiredPermissions }
+            .map { niceName(it) }.distinct()
+        val note = if (optional.isEmpty()) "" else
+            "\n\nOptional, not allowed yet: " + optional.joinToString(", ") +
+            ". The app still works without these."
         when {
-            missing > 0 -> {
-                status.text = "Permissions still needed: $missing (do step 1)"
+            required.isNotEmpty() -> {
+                status.text = "Needed: " + required.map { niceName(it) }.distinct().joinToString(", ") +
+                    ". Press step 1, or allow it in phone Settings > Apps > Call Helper > Permissions."
                 status.setTextColor(Color.rgb(200, 120, 0))
+                return
             }
             CallHelperService.isRunning && CallHelperService.headphonesOn -> {
                 status.text = "ON - headphones connected"
@@ -177,6 +214,72 @@ class MainActivity : Activity() {
                 status.setTextColor(Color.GRAY)
             }
         }
+        status.append(note)
+    }
+
+    /** Says a sentence in your headphones, then listens and shows what it heard. */
+    private fun testVoiceAndMic() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            toast("Please allow Microphone first (step 1).")
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.text = "TEST: Speech recognition is not available. Update the Google app from Play Store."
+            return
+        }
+        status.text = "TEST: Listen... then say \"answer\"."
+        testVoice?.shutdown()
+        testVoice = TextToSpeech(this) { ok ->
+            if (ok != TextToSpeech.SUCCESS) {
+                status.text = "TEST: The phone cannot speak. Check Settings > Text-to-speech."
+                listenOnce()
+                return@TextToSpeech
+            }
+            testVoice?.language = Locale("en", "IN")
+            testVoice?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { handler.post { listenOnce() } }
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) { handler.post { listenOnce() } }
+            })
+            testVoice?.speak("Hello, Call Helper can talk. Now say answer.", TextToSpeech.QUEUE_FLUSH, null, "test")
+        }
+    }
+
+    private fun listenOnce() {
+        testEar?.destroy()
+        val r = SpeechRecognizer.createSpeechRecognizer(this)
+        testEar = r
+        status.text = "TEST: Listening now... say \"answer\""
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                status.text = if (heard.isNullOrBlank()) "TEST: I heard nothing. Speak closer to the phone."
+                else "TEST OK! I heard: \"$heard\". Voice and microphone work."
+                status.setTextColor(Color.rgb(0, 140, 60))
+            }
+            override fun onError(error: Int) {
+                status.text = "TEST: Could not hear you (error $error). Try again in a quiet place."
+                status.setTextColor(Color.rgb(200, 120, 0))
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+        })
+    }
+
+    override fun onDestroy() {
+        testVoice?.shutdown()
+        testEar?.destroy()
+        super.onDestroy()
     }
 
     private fun button(label: String, onClick: (View) -> Unit) = Button(this).apply {
