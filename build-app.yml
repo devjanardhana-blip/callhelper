@@ -1,0 +1,56 @@
+# This tells GitHub how to build the Call Helper app.
+# Every time you upload/change files, GitHub builds a new app file (.apk)
+# and puts it under "Releases" on your repository page.
+
+name: Build Call Helper app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build the app
+        run: |
+          # Works even if the project was uploaded inside a folder.
+          PROJECT_DIR=$(dirname "$(find . -name settings.gradle.kts -not -path './.git/*' | head -n 1)")
+          echo "Project folder: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/CallHelper.apk"
+
+      - name: Save the app file
+        uses: actions/upload-artifact@v4
+        with:
+          name: CallHelper-app
+          path: CallHelper.apk
+
+      - name: Put the app in Releases (easy download on phone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-${{ github.run_number }}
+          name: Call Helper app (build ${{ github.run_number }})
+          body: Download CallHelper.apk below on your phone and install it.
+          files: CallHelper.apk
