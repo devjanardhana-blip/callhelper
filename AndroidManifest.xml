@@ -9,8 +9,6 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- To send a polite "I will call you back" SMS -->
     <uses-permission android:name="android.permission.SEND_SMS" />
-    <!-- To read new SMS aloud when headphones are on -->
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- To hear your voice command -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
